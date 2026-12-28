@@ -304,7 +304,7 @@ body{margin:0;background:var(--bg);color:var(--text);font:17px/1.5 Inter,ui-sans
 main{max-width:1120px;margin:0 auto;padding:44px 24px 28px}
 .hero{text-align:center;margin:0 auto 28px}
 h1{font-size:46px;font-weight:500;line-height:1.1;letter-spacing:-.025em;margin:0 0 12px;text-wrap:balance}h1 em{font-style:normal;color:var(--green)}
-.hero p{color:var(--dim);margin:0 auto;max-width:56ch}
+.hero p{color:var(--dim);margin:0 auto;max-width:66ch;text-wrap:balance}
 button,textarea,input{font:inherit;color:inherit;caret-color:var(--green)}
 button{cursor:pointer;border:1px solid var(--line);border-radius:999px;background:var(--panel);padding:9px 18px;font-weight:500;transition:background .15s,border-color .15s,opacity .15s}
 button:hover{background:#1b201a;border-color:#4b4f4a}
