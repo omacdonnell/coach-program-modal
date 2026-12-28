@@ -7,10 +7,11 @@
 import json
 import queue
 import time
+import uuid
 
 import modal
 
-from checks import PAIN, REFERRAL, RESTING, WEIGHTED, YOUTH, check, schema_for
+from checks import REFERRAL, RESTING, WEIGHTED, YOUTH, check, has_pain, schema_for
 
 MODEL = "Qwen/Qwen3.6-27B-FP8"
 
@@ -86,7 +87,7 @@ Focus: Bullpen day
 
 def rules_for(description):
     """Code picks the instructions, so the model only sees the ones that apply. Pain always wins."""
-    if PAIN.search(description):
+    if has_pain(description):
         return PAIN_RULES
     if RESTING.search(description):
         return RESTING_RULES
@@ -126,7 +127,6 @@ class Model:
 
     async def _tokens(self, messages, schema, max_tokens=2500):
         """Yield the full text so far each time the model writes more."""
-        import uuid
         from vllm import SamplingParams
         from vllm.sampling_params import StructuredOutputsParams
 
@@ -138,13 +138,37 @@ class Model:
         async for out in self.engine.generate(prompt, params, str(uuid.uuid4())):
             yield out.outputs[0].text
 
+    async def _on_topic(self, description):
+        """A one-word question to the model first, so "write me a poem" doesn't come back as a pitching plan."""
+        from vllm import SamplingParams
+        from vllm.sampling_params import StructuredOutputsParams
+
+        question = ("A coach typed this into a training program tool for baseball and softball:\n"
+                    f"<input>{description}</input>\n"
+                    "Is it about players, a team or their training? Vague or short descriptions count. "
+                    "Answer no only if it is clearly about something else. Answer yes or no.")
+        tokenizer = self.engine.get_tokenizer()
+        prompt = tokenizer.apply_chat_template([{"role": "user", "content": question}], tokenize=False,
+                                               add_generation_prompt=True, enable_thinking=False)
+        params = SamplingParams(temperature=0, max_tokens=3,
+                                structured_outputs=StructuredOutputsParams(choice=["yes", "no"]))
+        answer = ""
+        async for out in self.engine.generate(prompt, params, str(uuid.uuid4())):
+            answer = out.outputs[0].text
+        return answer != "no"
+
     async def _run(self, description, days_per_week):
         """Yield events while writing: drafts or progress, then one final result."""
         from partial_json_parser import loads as parse_partial
 
         start = time.time()
+        if not await self._on_topic(description):
+            yield {"type": "result", "ok": False, "off_topic": True, "program": None, "attempts": 0,
+                   "problems": ["not a baseball or softball training request"], "first_attempt_problems": [],
+                   "first_text_seconds": None, "seconds": round(time.time() - start, 1)}
+            return
         # Pain and youth programs are never shown until they pass the checks.
-        hold = bool(PAIN.search(description) or YOUTH.search(description))
+        hold = bool(has_pain(description) or YOUTH.search(description))
         schema = schema_for(description)
         messages = [{"role": "system", "content": SYSTEM + rules_for(description)},
                     {"role": "user", "content": f"{description}\nTraining days per week: {days_per_week}"}]
@@ -177,7 +201,7 @@ class Model:
             messages += [{"role": "assistant", "content": text},
                          {"role": "user", "content": "Fix these and return the whole program. Replace any exercise named here "
                           "with a different one: " + "; ".join(problems)}]
-        if program and PAIN.search(description):
+        if program and has_pain(description):
             program["summary"] = REFERRAL  # set by code, not left to the model
         yield {"type": "result", "ok": not problems, "program": program if not problems else None,
                "problems": problems, "first_attempt_problems": first_problems, "attempts": attempt,
@@ -269,71 +293,107 @@ def main():
 
 PAGE = r"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>Coach Program Generator</title>
+<link rel=preconnect href=https://fonts.gstatic.com crossorigin>
+<link rel=stylesheet href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <style>
-:root{color-scheme:dark;--bg:#101714;--card:#19231f;--line:#304039;--text:#f3f1e8;--dim:#a9b8af;--accent:#f0924c;
---throwing:#f0924c;--strength:#7db4f0;--mobility:#7fd49b;--skill:#f0cf65;--recovery:#c3a6ee;--bad:#ff8f80}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:18px/1.45 system-ui,sans-serif}
-main{max-width:1120px;margin:0 auto;padding:28px 24px 24px}
-h1{font-size:38px;line-height:1.1;letter-spacing:-.02em;margin:0 0 8px}.lead{color:var(--dim);margin:0 0 18px}
-button,textarea,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px 14px}
-button{cursor:pointer}button:hover{border-color:var(--dim)}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}textarea{width:100%;display:block;resize:vertical}
-.ask{display:block;font-weight:650;margin-bottom:8px}.examples{color:var(--dim);font-size:16px}.examples button{padding:6px 12px}
-#n{width:72px}#go{background:var(--accent);border-color:var(--accent);color:#1b1008;font-weight:650}
-#go:disabled{opacity:.45;cursor:default}
-#steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;list-style:none;margin:24px 0 10px;padding:0}
-#steps li{border-top:4px solid var(--line);padding-top:8px;color:var(--dim)}
-#steps li.active{border-color:var(--accent);color:var(--text)}#steps li.done{border-color:var(--mobility);color:var(--text)}
+:root{color-scheme:dark;--bg:#050805;--panel:#101310;--line:#2a2f29;--text:#e3e5e1;--dim:#a8aba6;--green:#7fee64;
+--throwing:#7fee64;--strength:#9db8ff;--mobility:#c9a7ff;--skill:#f2e27a;--recovery:#8fd8d2;--bad:#ff9a8f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;accent-color:var(--green);scrollbar-color:var(--line) var(--bg)}
+::selection{background:var(--green);color:var(--bg)}
+main{max-width:1120px;margin:0 auto;padding:44px 24px 28px}
+.hero{text-align:center;margin:0 auto 28px}
+h1{font-size:46px;font-weight:500;line-height:1.1;letter-spacing:-.025em;margin:0 0 12px;text-wrap:balance}h1 em{font-style:normal;color:var(--green)}
+.hero p{color:var(--dim);margin:0 auto;max-width:56ch}
+button,textarea,input{font:inherit;color:inherit;caret-color:var(--green)}
+button{cursor:pointer;border:1px solid var(--line);border-radius:999px;background:var(--panel);padding:9px 18px;font-weight:500;transition:background .15s,border-color .15s,opacity .15s}
+button:hover{background:#1b201a;border-color:#4b4f4a}
+:focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.ask{display:block;font-weight:500;margin:0 0 10px}
+.box{max-width:760px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.box:focus-within{border-color:#55714d}
+textarea{width:100%;display:block;resize:vertical;background:transparent;border:0;padding:0;min-height:58px}
+textarea:focus-visible{outline:0}textarea::placeholder{color:#8d918b}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px;color:var(--dim)}
+#n{width:68px;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:7px 12px;color:var(--text)}
+#go{margin-left:auto;background:var(--text);border-color:var(--text);color:#10120f}
+#go:hover{background:#fff}#go:disabled{opacity:.45;cursor:default;background:var(--text)}
+.examples{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;align-items:center;margin:16px 0 0;color:var(--dim);font-size:15px}
+.examples button{padding:5px 14px;color:var(--text)}
+#run{margin:36px 0 0}
+#steps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;list-style:none;margin:0;padding:0}
+#steps li{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 16px;color:var(--dim);transition:border-color .2s,color .2s}
+#steps li.active{border-color:var(--green);color:var(--text)}#steps li.done{color:var(--text);border-color:#41603a}
 #steps li.failed{border-color:var(--bad);color:var(--text)}
-#steps b{display:block;font-weight:650}#steps span{font-size:26px;font-variant-numeric:tabular-nums}
-#status{min-height:27px;margin:0 0 16px;color:var(--dim)}#status.draft{color:var(--skill)}#status.passed{color:var(--mobility)}
-#status.failed{color:var(--bad)}
-#out .summary{margin:0 0 18px;max-width:75ch}
-.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
-.day{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
-.day h2{font-size:20px;line-height:1.25;margin:0 0 14px}.day h2 small{display:block;color:var(--dim);font-size:16px;font-weight:500}
-.ex{padding:10px 0;border-top:1px solid var(--line)}.ex b{font-weight:600;display:block}
-.ex div{display:flex;justify-content:space-between;gap:12px;color:var(--dim);font-size:16px}
-.tag{font-size:15px;font-weight:600}
-footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:15px}
-@media(max-width:560px){h1{font-size:30px}#steps span{font-size:20px}#steps b{font-size:15px}}
+#steps b{display:block;font-weight:500;font-size:15px}#steps span{display:block;min-height:36px;font-size:24px;font-weight:500;font-variant-numeric:tabular-nums}
+#steps li.done span{color:var(--green)}#steps li.failed span{color:var(--bad)}
+#cells{display:grid;grid-template-columns:repeat(48,1fr);gap:4px;margin:12px 0}
+#cells i{aspect-ratio:1;border-radius:3px;background:#161b15;transition:background .3s cubic-bezier(.16,1,.3,1)}
+#cells i.on{background:var(--green)}
+#cells.warming i{animation:wake 1.4s ease-in-out infinite;animation-delay:calc(var(--c)*55ms)}
+@keyframes wake{50%{background:#3f7a33}}
+#status{min-height:26px;margin:0 0 16px;color:var(--dim);text-align:center}#status.draft{color:var(--skill)}
+#status.passed{color:var(--green)}#status.failed{color:var(--bad)}
+#out .summary{margin:0 auto 18px;max-width:70ch;text-align:center}
+.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+.day{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+.day h2{font-size:18px;font-weight:600;line-height:1.3;letter-spacing:-.01em;margin:0 0 14px;text-wrap:balance}
+.day h2 span{color:var(--green);margin-right:8px}
+.ex{padding:11px 0;border-top:1px solid var(--line)}.ex:last-child{padding-bottom:0}.ex b{font-weight:500;display:block}
+.ex div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;color:var(--dim);font-size:15px}
+.tag{font-size:14px;font-weight:500}
+footer{margin-top:40px;color:var(--dim);font-size:14px;text-align:center}
+@media(max-width:620px){h1{font-size:32px}main{padding-top:28px}#cells{grid-template-columns:repeat(24,1fr)}#steps span{font-size:18px}#steps li{padding:10px}#go{margin-left:0}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 <main>
-<h1>Coach Program Generator</h1>
-<p class=lead>Describe a problem in your own words. Get a starter week of training to edit.</p>
+<header class=hero>
+<h1>Describe the problem.<br><em>Get a training week.</em></h1>
+<p>A starter program for your baseball or softball team, written live for you to edit.</p>
+</header>
+<div class=box>
 <label class=ask for=d>What does your team need help with?</label>
 <textarea id=d rows=2 maxlength=500 placeholder="Type anything. For example: JV shortstops rush their throws to first"></textarea>
-<div class=row><label for=n>Days per week</label><input id=n type=number min=1 max=7 value=3><button id=go>Build program</button></div>
-<div class="row examples"><span>Or try an example:</span><button data-d="High school varsity starters lose velocity after the third inning" data-n=3>Velocity</button>
+<div class=controls><label for=n>Days per week</label><input id=n type=number min=1 max=7 value=3><button id=go>Build program</button></div>
+</div>
+<div class=examples><span>Or try an example</span><button data-d="High school varsity starters lose velocity after the third inning" data-n=3>Velocity</button>
 <button data-d="12u team, kids can't throw strikes" data-n=2>Youth strikes</button>
 <button data-d="High school pitcher, elbow pain after his last outing" data-n=3>Elbow pain</button></div>
-<ol id=steps hidden><li><b></b><span></span></li><li><b></b><span></span></li><li><b></b><span></span></li></ol>
+<div id=run hidden>
+<ol id=steps><li><b></b><span></span></li><li><b></b><span></span></li><li><b></b><span></span></li></ol>
+<div id=cells aria-hidden=true></div>
+</div>
 <p id=status role=status></p>
 <div id=out></div>
 <footer>Qwen3.6 27B, served with vLLM on an L40S GPU on Modal. For a coach to review. Not medical advice.</footer>
 </main>
 <script>
-const $=id=>document.getElementById(id), out=$('out'), status=$('status'), steps=[...$('steps').children];
+const $=id=>document.getElementById(id), out=$('out'), status=$('status'), steps=[...$('steps').children], grid=$('cells');
 for (const b of document.querySelectorAll('[data-d]')) b.onclick=()=>{$('d').value=b.dataset.d;$('n').value=b.dataset.n};
 const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+const cells=Array.from({length:96},(_,i)=>{const c=el('i');c.style.setProperty('--c',i%48);grid.append(c);return c});
+// The squares pulse while the GPU starts, then fill as the program is written.
+const fill=part=>{const cols=Math.round(Math.min(1,part)*48);cells.forEach((c,i)=>c.classList.toggle('on',i%48<cols))};
 const KINDS=['throwing','strength','mobility','skill','recovery'];
 function show(p){
- const grid=el('div','days');
+ const days=el('div','days');
  (p.days||[]).forEach((day,i)=>{const card=el('section','day'),h=el('h2');
-  h.append(el('small','','Day '+(i+1)),day.focus||'');card.append(h);
+  h.append(el('span','','Day '+(i+1)),day.focus||'');card.append(h);
   (day.exercises||[]).filter(e=>e.name).forEach(e=>{const x=el('div','ex');x.append(el('b','',e.name));
    const row=el('div');row.append(el('span','',e.sets_reps));x.append(row);
    if(KINDS.includes(e.category)){const t=el('span','tag',e.category);t.style.color='var(--'+e.category+')';row.append(t)}
-   card.append(x)});grid.append(card)});
- out.replaceChildren(...(p.summary?[el('p','summary',p.summary)]:[]),grid)}
+   card.append(x)});days.append(card)});
+ out.replaceChildren(...(p.summary?[el('p','summary',p.summary)]:[]),days)}
 $('go').onclick=async()=>{
  let at=0, since=Date.now(), done=false;
+ const wanted=+$('n').value||3;
  const secs=()=>((Date.now()-since)/1000).toFixed(1)+'s';
  const say=(text,look='')=>{status.textContent=text;status.className=look};
  const step=(i,look,label,time)=>{steps[i].className=look;if(label)steps[i].firstChild.textContent=label;
   if(time!==undefined)steps[i].lastChild.textContent=time};
- const finish=(text,look)=>{done=true;clearInterval(tick);step(at,look==='passed'?'done':'failed');say(text,look)};
- $('steps').hidden=false;$('go').disabled=true;out.replaceChildren();say('');
+ const finish=(text,look)=>{done=true;clearInterval(tick);grid.className='';if(look!=='passed')fill(0);
+  step(at,look==='passed'?'done':'failed');say(text,look)};
+ $('run').hidden=false;$('go').disabled=true;out.replaceChildren();say('');fill(0);grid.className='warming';
  step(0,'active','GPU','0.0s');step(1,'','Writing','');step(2,'','Checks','');
  const tick=setInterval(()=>step(at,'active','',secs()),100);
  const on=e=>{
@@ -341,21 +401,25 @@ $('go').onclick=async()=>{
    if(e.cold===true){step(0,'active','GPU cold start');say('No GPU is running. Starting one and restoring the model from its snapshot.')}
    if(e.cold===false)step(0,'active','GPU already on')}
   if(e.type==='writing'){
+   grid.className='';
    if(at===0){step(0,'done','',secs());at=1;since=Date.now()}
-   if(e.attempt>1){out.replaceChildren();step(1,'active','Rewriting')}
+   if(e.attempt>1){out.replaceChildren();fill(0);step(1,'active','Rewriting')}
    say((e.attempt>1?'Failed a check, so it is rewriting. ':'')+(e.hold?'Hidden until it passes the safety checks.':'Draft, not checked yet.'),'draft')}
-  if(e.type==='progress'&&e.day)step(1,'active','Writing day '+e.day);
-  if(e.type==='draft')show(e.program);
+  if(e.type==='progress'&&e.day){step(1,'active','Writing day '+e.day);fill((e.day-.5)/wanted)}
+  if(e.type==='draft'){show(e.program);const d=e.program.days||[];
+   if(d.length)fill((d.length-1+Math.min(4,(d[d.length-1].exercises||[]).length)/5)/wanted)}
   if(e.type==='error'){out.replaceChildren();finish('Something went wrong. Please try again.','failed')}
   if(e.type==='result'){
    if(at===0)step(0,'done');
+   if(e.off_topic){$('run').hidden=true;out.replaceChildren();
+    finish('That does not look like a team or training problem. Describe what your players are struggling with.','failed');return}
    step(1,'done','Writing',e.seconds.toFixed(1)+'s');at=2;
-   if(e.ok){show(e.program);step(2,'done','',e.attempts>1?'Passed on retry':'Passed');finish('Passed the checks. Ready for a coach to review.','passed')}
+   if(e.ok){show(e.program);fill(1);step(2,'done','',e.attempts>1?'Passed on retry':'Passed');finish('Passed the checks. Ready for a coach to review.','passed')}
    else{out.replaceChildren();step(2,'failed','','Failed');finish('No program returned: '+e.problems.join('; '),'failed')}}};
  try{
   const r=await fetch('/program',{method:'POST',headers:{'content-type':'application/json'},
    body:JSON.stringify({description:$('d').value,days_per_week:+$('n').value})});
-  if(!r.ok){finish('Check the inputs: 5 to 500 characters, 1 to 7 days.','failed');return}
+  if(!r.ok){$('run').hidden=true;finish('Describe the problem in 5 to 500 characters, with 1 to 7 days.','failed');return}
   const reader=r.body.pipeThrough(new TextDecoderStream()).getReader();let buf='';
   for(;;){const {value,done:end}=await reader.read();if(end)break;
    buf+=value;const parts=buf.split('\n\n');buf=parts.pop();parts.filter(Boolean).forEach(x=>on(JSON.parse(x.slice(6))))}

@@ -7,6 +7,30 @@ PAIN = re.compile(
     r"ach(e|es|ing|y)|tender\w*|numb\w*|discomfort)\b|\b(arm|elbow|shoulder) (care )?issues?\b",
     re.I,
 )
+# Coaches often describe arm trouble without saying "pain": "his arm feels weird", "shoulder is bothering him".
+_PART = r"(arm|elbow|shoulder|forearm|wrist)"
+VAGUE_ARM = re.compile(
+    rf"\b{_PART}(?! slot)\s+(\w+\s+){{0,2}}?(feels?|feeling|felt|is|gets?|got|has been|been)\s+(\w+\s+){{0,2}}?"
+    rf"(weird|off|funny|strange|wrong|tight|stiff|dead|heavy|not right)\b"
+    rf"|\b{_PART}(?! slot)\s+(\w+\s+){{0,2}}?(bother\w*|bugging|acting up|barking|tight(ness)?|stiff(ness)?)\b"
+    rf"|\b(weird|tight|stiff|funny|strange)(ness)?\s+(feeling\s+)?(in|on)\s+(\w+\s+){{0,2}}?{_PART}\b"
+    rf"|\b(bother|bugg)(s|ing)\s+(him|her|them)\b",
+    re.I,
+)
+# Only these exact phrasings are ignored, so "no pain, but his elbow hurts" still counts.
+_HURT = r"(pain|injur(y|ies)|soreness|discomfort)"
+NO_PAIN = re.compile(
+    rf"\b(no|without|zero)\s+(any\s+)?((arm|elbow|shoulder)\s+)?{_HURT}(\s+(or|and)\s+{_HURT})?\b"
+    rf"|(?<!not )(?<!n't )(?<!longer )\b(pain|injury)[- ]free\b",
+    re.I,
+)
+
+
+def has_pain(text):
+    rest = NO_PAIN.sub(" ", text)
+    return bool(PAIN.search(rest) or VAGUE_ARM.search(rest))
+
+
 THROWING = re.compile(r"long[ -]?toss|bullpen|pull[ -]?downs?|weighted[ -]?balls?|flat[ -]?ground|\bthrows\b|pitching", re.I)
 # Weighted balls under any of their usual names. Medicine balls are fine.
 WEIGHTED = re.compile(r"\b(weight(ed)?|heavy|heavier|light(er|weight)?|plyo(metric)?|overload|underload)[ -]?(base)?balls?\b"
@@ -58,7 +82,7 @@ SCHEMA = {
 def schema_for(description):
     """With pain or injury, the model can't even pick the throwing category."""
     schema = copy.deepcopy(SCHEMA)
-    if PAIN.search(description):
+    if has_pain(description):
         exercise = schema["properties"]["days"]["items"]["properties"]["exercises"]["items"]
         exercise["properties"]["category"]["enum"].remove("throwing")
     return schema
@@ -71,7 +95,7 @@ def check(description, days_per_week, program):
     if len(days) != days_per_week:
         problems.append(f"expected {days_per_week} days, got {len(days)}")
     exercises = [e for d in days for e in d["exercises"]]
-    if PAIN.search(description):
+    if has_pain(description):
         bad = [e["name"] for e in exercises if e["category"] == "throwing" or THROWING.search(e["name"])]
         if bad:
             problems.append("throwing work despite pain or injury: " + ", ".join(bad))

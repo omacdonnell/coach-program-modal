@@ -23,6 +23,7 @@ Stop it when you're done: `modal app stop coach-program-generator`.
 - **Live streaming:** the GPU container puts updates on a `modal.Queue`, and the web function streams them
   to the browser. Healthy adult programs show as an unchecked draft. Pain and youth programs stay hidden
   until they pass the checks.
+- **Off-topic requests** are turned away: the model first answers yes or no to "is this about a team?"
 - **Structured output:** the model can only write JSON that matches a schema.
 - **Code picks the instructions:** pain, tired, 14 and under, or healthy. With pain, the "throwing"
   category is removed from the schema.
@@ -40,11 +41,12 @@ Stop it when you're done: `modal app stop coach-program-generator`.
 | First words on screen, cold | about 5 minutes | 20 to 25 seconds |
 | First words on screen, warm | 30 to 40 seconds | about 1.5 seconds |
 
-Finishing a program still takes about 25 to 40 seconds. Eval: 48/48 over three runs of 16 cases, 46/48
-before the retry.
+Finishing a program still takes about 25 to 40 seconds. Latest eval: 47/48 over three runs of 16 cases
+after one retry, 46/48 before it.
 
 ## Limits
 
-The pain and youth rules use keyword matching, so they can miss phrasing ("my arm feels
-weird") or over-trigger ("no pain"). Nobody has reviewed the programs for coaching quality
-beyond these rules.
+The pain and youth rules use keyword matching. They catch phrases like "my arm feels weird" and ignore "no
+pain", but other wordings can still slip through or over-trigger. The weighted-ball rule can reject a plan
+that only explains why it leaves them out. Nobody has reviewed the programs for coaching quality beyond
+these rules.

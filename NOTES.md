@@ -88,11 +88,16 @@ Same prompt, checks and 16 cases, three runs each:
 - **Fix:** Pain and youth programs stay hidden until they pass. Others are labelled as unchecked drafts and
   are cleared if they fail.
 
+## 13. Typing your own problem exposed three gaps
+- **What happened:** "My guy's arm feels weird" got throwing. "No pain, wants a slider" was treated as
+  injured. "Write me a poem about pizza" returned a pitching plan.
+- **Cause:** The test cases were all well-behaved, and the pain rule only knew direct words.
+- **Fix:** Added vague arm phrases, ignored exact "no pain" wording, and the model now answers whether a
+  request is about a team before writing. All three examples behave on the live app.
+
 # Still open (not fixed)
 
-- **The pain rule reads words, not meaning.** Typed into the live app: "my guy's arm feels weird" was not
-  treated as pain and got throwing. "College closer, no pain, wants a slider" was treated as pain.
-- **No off-topic handling.** "write me a poem about pizza" returned a pitching plan.
+- **Keyword rules will still miss some phrasing** of arm trouble.
 - **Passing still doesn't mean good.** One velocity plan had bullpens on back-to-back days, and the web
   page gave one with a 20 lb medicine ball for rotational throws. No check covers those.
 - **"Event loop is closed" when the eval ends.** vLLM logs it while Modal shuts the container down, after
