@@ -71,6 +71,23 @@ Same prompt, checks and 16 cases, three runs each:
 - **Fix:** The summary may now say they are excluded. Any other mention still fails. Re-scoring the same
   48 saved programs gives 48/48. That is a re-score, not a new run.
 
+## 10. A cold start took about 5 minutes
+- **Cause:** Every new GPU container loaded 31 GB of weights, compiled the model and warmed up vLLM.
+- **Fix:** GPU memory snapshots (alpha on Modal). Load and warm up once, put vLLM to sleep, snapshot, then
+  wake it after a restore. The GPU is now ready in 14 to 23 seconds. Snapshots only work on a deployed
+  app, and every deploy builds a new one.
+
+## 11. Streaming sent everything at the end
+- **What happened:** The GPU sent updates within 0.2 seconds, but the browser got them all at once.
+- **Cause:** Modal only passes chunks on right away for the `text/event-stream` media type.
+- **Fix:** Switched to that type. The first version also used generator functions, which Modal has
+  deprecated, so updates now go through a `modal.Queue`.
+
+## 12. A streamed draft hasn't been checked yet
+- **Cause:** The checks need the whole program, but streaming shows it before it's finished.
+- **Fix:** Pain and youth programs stay hidden until they pass. Others are labelled as unchecked drafts and
+  are cleared if they fail.
+
 # Still open (not fixed)
 
 - **Passing still doesn't mean good.** One velocity plan had bullpens on back-to-back days, and the web
