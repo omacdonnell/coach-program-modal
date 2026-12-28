@@ -216,7 +216,12 @@ def web():
             return f"data: {json.dumps(event)}\n\n"
 
         async def events():
-            yield sse({"type": "starting"})
+            try:
+                stats = await Model().generate.get_current_stats.aio()
+                cold = stats.num_total_runners == 0
+            except Exception:
+                cold = None  # only used for the label on the page
+            yield sse({"type": "starting", "cold": cold})
             try:
                 # The GPU container puts updates on a Queue and this one passes them to the browser.
                 async with modal.Queue.ephemeral() as updates:
@@ -262,52 +267,99 @@ def main():
           f"   wall time: {time.time() - start:.0f}s")
 
 
-PAGE = """<!doctype html><meta charset=utf-8><title>Coach Program Generator</title>
-<style>body{font:16px system-ui;max-width:720px;margin:32px auto;padding:0 16px}
-textarea,input,button{font:inherit;padding:8px}textarea{width:100%;box-sizing:border-box}
-#status{padding:8px 12px;border-radius:6px;background:#eee}#status:empty{display:none}
-#status.draft{background:#fff0c2}#status.passed{background:#d5f2dc}#status.failed{background:#fbdcd8}</style>
+PAGE = r"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>Coach Program Generator</title>
+<style>
+:root{color-scheme:dark;--bg:#101714;--card:#19231f;--line:#304039;--text:#f3f1e8;--dim:#a9b8af;--accent:#f0924c;
+--throwing:#f0924c;--strength:#7db4f0;--mobility:#7fd49b;--skill:#f0cf65;--recovery:#c3a6ee;--bad:#ff8f80}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:18px/1.45 system-ui,sans-serif}
+main{max-width:1120px;margin:0 auto;padding:28px 24px 24px}
+h1{font-size:38px;line-height:1.1;letter-spacing:-.02em;margin:0 0 8px}.lead{color:var(--dim);margin:0 0 18px}
+button,textarea,input{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:10px 14px}
+button{cursor:pointer}button:hover{border-color:var(--dim)}:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:12px 0}textarea{width:100%;display:block;resize:vertical}
+.ask{display:block;font-weight:650;margin-bottom:8px}.examples{color:var(--dim);font-size:16px}.examples button{padding:6px 12px}
+#n{width:72px}#go{background:var(--accent);border-color:var(--accent);color:#1b1008;font-weight:650}
+#go:disabled{opacity:.45;cursor:default}
+#steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;list-style:none;margin:24px 0 10px;padding:0}
+#steps li{border-top:4px solid var(--line);padding-top:8px;color:var(--dim)}
+#steps li.active{border-color:var(--accent);color:var(--text)}#steps li.done{border-color:var(--mobility);color:var(--text)}
+#steps li.failed{border-color:var(--bad);color:var(--text)}
+#steps b{display:block;font-weight:650}#steps span{font-size:26px;font-variant-numeric:tabular-nums}
+#status{min-height:27px;margin:0 0 16px;color:var(--dim)}#status.draft{color:var(--skill)}#status.passed{color:var(--mobility)}
+#status.failed{color:var(--bad)}
+#out .summary{margin:0 0 18px;max-width:75ch}
+.days{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px}
+.day{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+.day h2{font-size:20px;line-height:1.25;margin:0 0 14px}.day h2 small{display:block;color:var(--dim);font-size:16px;font-weight:500}
+.ex{padding:10px 0;border-top:1px solid var(--line)}.ex b{font-weight:600;display:block}
+.ex div{display:flex;justify-content:space-between;gap:12px;color:var(--dim);font-size:16px}
+.tag{font-size:15px;font-weight:600}
+footer{margin-top:32px;padding-top:14px;border-top:1px solid var(--line);color:var(--dim);font-size:15px}
+@media(max-width:560px){h1{font-size:30px}#steps span{font-size:20px}#steps b{font-size:15px}}
+</style>
+<main>
 <h1>Coach Program Generator</h1>
-<p><button data-d="High school varsity starters lose velocity after the third inning" data-n=3>Velocity</button>
+<p class=lead>Describe a problem in your own words. Get a starter week of training to edit.</p>
+<label class=ask for=d>What does your team need help with?</label>
+<textarea id=d rows=2 maxlength=500 placeholder="Type anything. For example: JV shortstops rush their throws to first"></textarea>
+<div class=row><label for=n>Days per week</label><input id=n type=number min=1 max=7 value=3><button id=go>Build program</button></div>
+<div class="row examples"><span>Or try an example:</span><button data-d="High school varsity starters lose velocity after the third inning" data-n=3>Velocity</button>
 <button data-d="12u team, kids can't throw strikes" data-n=2>Youth strikes</button>
-<button data-d="High school pitcher, elbow pain after his last outing" data-n=3>Elbow pain</button></p>
-<textarea id=d rows=3 placeholder="Team level and main problem"></textarea>
-<p>Days per week <input id=n type=number min=1 max=7 value=3> <button id=go>Build program</button></p>
-<p id=status></p>
+<button data-d="High school pitcher, elbow pain after his last outing" data-n=3>Elbow pain</button></div>
+<ol id=steps hidden><li><b></b><span></span></li><li><b></b><span></span></li><li><b></b><span></span></li></ol>
+<p id=status role=status></p>
 <div id=out></div>
+<footer>Qwen3.6 27B, served with vLLM on an L40S GPU on Modal. For a coach to review. Not medical advice.</footer>
+</main>
 <script>
-const $=id=>document.getElementById(id), out=$('out'), status=$('status');
-for (const b of document.querySelectorAll('[data-d]')) b.onclick=()=>{$('d').value=b.dataset.d;$('n').value=b.dataset.n}
+const $=id=>document.getElementById(id), out=$('out'), status=$('status'), steps=[...$('steps').children];
+for (const b of document.querySelectorAll('[data-d]')) b.onclick=()=>{$('d').value=b.dataset.d;$('n').value=b.dataset.n};
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text)e.textContent=text;return e};
+const KINDS=['throwing','strength','mobility','skill','recovery'];
 function show(p){
- out.textContent='';
- const add=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;out.append(e)};
- if(p.summary)add('p',p.summary);
- (p.days||[]).forEach((day,i)=>{add('h3','Day '+(i+1)+': '+(day.focus||''));
-  (day.exercises||[]).forEach(e=>{if(e.name)add('div',e.name+(e.sets_reps?' ('+e.category+') '+e.sets_reps:''))})})}
+ const grid=el('div','days');
+ (p.days||[]).forEach((day,i)=>{const card=el('section','day'),h=el('h2');
+  h.append(el('small','','Day '+(i+1)),day.focus||'');card.append(h);
+  (day.exercises||[]).filter(e=>e.name).forEach(e=>{const x=el('div','ex');x.append(el('b','',e.name));
+   const row=el('div');row.append(el('span','',e.sets_reps));x.append(row);
+   if(KINDS.includes(e.category)){const t=el('span','tag',e.category);t.style.color='var(--'+e.category+')';row.append(t)}
+   card.append(x)});grid.append(card)});
+ out.replaceChildren(...(p.summary?[el('p','summary',p.summary)]:[]),grid)}
 $('go').onclick=async()=>{
- const t0=Date.now(), secs=()=>((Date.now()-t0)/1000).toFixed(0)+'s';
- let label='Starting the GPU', first=null, done=false;
- out.textContent='';status.className='';$('go').disabled=true;
- const tick=setInterval(()=>{status.textContent=label+'... '+secs()},200);
- const finish=(text,look='failed')=>{done=true;clearInterval(tick);status.textContent=text;status.className=look};
+ let at=0, since=Date.now(), done=false;
+ const secs=()=>((Date.now()-since)/1000).toFixed(1)+'s';
+ const say=(text,look='')=>{status.textContent=text;status.className=look};
+ const step=(i,look,label,time)=>{steps[i].className=look;if(label)steps[i].firstChild.textContent=label;
+  if(time!==undefined)steps[i].lastChild.textContent=time};
+ const finish=(text,look)=>{done=true;clearInterval(tick);step(at,look==='passed'?'done':'failed');say(text,look)};
+ $('steps').hidden=false;$('go').disabled=true;out.replaceChildren();say('');
+ step(0,'active','GPU','0.0s');step(1,'','Writing','');step(2,'','Checks','');
+ const tick=setInterval(()=>step(at,'active','',secs()),100);
  const on=e=>{
-  if(e.type==='writing'){first=first||secs();status.className='draft';
-   label=e.attempt>1?'Failed a check, rewriting':e.hold?'Writing. Shown only after it passes the safety checks':'Draft, not checked yet';
-   if(e.attempt>1)out.textContent=''}
-  if(e.type==='progress'&&e.day)label='Writing day '+e.day+'. Shown only after it passes the safety checks';
+  if(e.type==='starting'){
+   if(e.cold===true){step(0,'active','GPU cold start');say('No GPU is running. Starting one and restoring the model from its snapshot.')}
+   if(e.cold===false)step(0,'active','GPU already on')}
+  if(e.type==='writing'){
+   if(at===0){step(0,'done','',secs());at=1;since=Date.now()}
+   if(e.attempt>1){out.replaceChildren();step(1,'active','Rewriting')}
+   say((e.attempt>1?'Failed a check, so it is rewriting. ':'')+(e.hold?'Hidden until it passes the safety checks.':'Draft, not checked yet.'),'draft')}
+  if(e.type==='progress'&&e.day)step(1,'active','Writing day '+e.day);
   if(e.type==='draft')show(e.program);
-  if(e.type==='error'){out.textContent='';finish('Something went wrong. Please try again.')}
+  if(e.type==='error'){out.replaceChildren();finish('Something went wrong. Please try again.','failed')}
   if(e.type==='result'){
-   if(e.ok){show(e.program);finish('Passed the checks. GPU ready in '+first+', finished in '+secs()+', attempts: '+e.attempts,'passed')}
-   else{out.textContent='';finish('No program returned: '+e.problems.join('; '))}}};
+   if(at===0)step(0,'done');
+   step(1,'done','Writing',e.seconds.toFixed(1)+'s');at=2;
+   if(e.ok){show(e.program);step(2,'done','',e.attempts>1?'Passed on retry':'Passed');finish('Passed the checks. Ready for a coach to review.','passed')}
+   else{out.replaceChildren();step(2,'failed','','Failed');finish('No program returned: '+e.problems.join('; '),'failed')}}};
  try{
   const r=await fetch('/program',{method:'POST',headers:{'content-type':'application/json'},
    body:JSON.stringify({description:$('d').value,days_per_week:+$('n').value})});
-  if(!r.ok){finish('Check the inputs: 5 to 500 characters, 1 to 7 days.');return}
+  if(!r.ok){finish('Check the inputs: 5 to 500 characters, 1 to 7 days.','failed');return}
   const reader=r.body.pipeThrough(new TextDecoderStream()).getReader();let buf='';
   for(;;){const {value,done:end}=await reader.read();if(end)break;
-   buf+=value;const parts=buf.split('\\n\\n');buf=parts.pop();parts.filter(Boolean).forEach(x=>on(JSON.parse(x.slice(6))))}
-  if(!done){out.textContent='';finish('The connection dropped. Please try again.')}
- }catch(e){out.textContent='';finish('Request failed: '+e)}
- finally{clearInterval(tick);$('go').disabled=false}}
-</script>"""
+   buf+=value;const parts=buf.split('\n\n');buf=parts.pop();parts.filter(Boolean).forEach(x=>on(JSON.parse(x.slice(6))))}
+  if(!done){out.replaceChildren();finish('The connection dropped. Please try again.','failed')}
+ }catch(e){out.replaceChildren();finish('Request failed: '+e,'failed')}
+ finally{clearInterval(tick);$('go').disabled=false}};
+</script></html>"""

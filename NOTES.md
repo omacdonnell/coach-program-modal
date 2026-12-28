@@ -90,6 +90,9 @@ Same prompt, checks and 16 cases, three runs each:
 
 # Still open (not fixed)
 
+- **The pain rule reads words, not meaning.** Typed into the live app: "my guy's arm feels weird" was not
+  treated as pain and got throwing. "College closer, no pain, wants a slider" was treated as pain.
+- **No off-topic handling.** "write me a poem about pizza" returned a pitching plan.
 - **Passing still doesn't mean good.** One velocity plan had bullpens on back-to-back days, and the web
   page gave one with a 20 lb medicine ball for rotational throws. No check covers those.
 - **"Event loop is closed" when the eval ends.** vLLM logs it while Modal shuts the container down, after
